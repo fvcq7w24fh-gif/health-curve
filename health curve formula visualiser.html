@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+body { font-family: Arial, sans-serif; background: #1a1a2e; color: #eee; padding: 20px; margin:0; }
+h2 { color: #fff; margin-bottom:6px; font-size:13px; line-height:1.8; }
+canvas { display:block; background:#16213e; border-radius:8px; }
+.controls { margin:12px 0; display:grid; grid-template-columns:repeat(3,1fr); gap:16px 32px; }
+.control { display:flex; flex-direction:column; gap:5px; }
+label { font-size:11px; color:#aaa; }
+input[type=range] { width:100%; cursor:pointer; }
+select { background:#0f3460; color:#eee; border:1px solid #555; padding:3px 6px; border-radius:4px; font-size:12px; cursor:pointer; }
+.val { color:#4fc3f7; font-weight:bold; font-size:13px; }
+.info { margin-top:10px; padding:10px 14px; background:#0f3460; border-radius:6px; font-size:12px; line-height:2; }
+.section { color:#ff9800; font-size:11px; font-weight:bold; margin-bottom:2px; text-transform:uppercase; letter-spacing:1px; }
+</style>
+</head>
+<body>
+<h2>
+  Piecewise health curve &nbsp;|&nbsp;
+  x ≤ 1: &nbsp; health = 100 − (100−h_knee)·x<sup>a</sup> &nbsp; [a ∈ (0,1]: concave-up to straight line] &nbsp;|&nbsp;
+  x &gt; 1: &nbsp; health = h_knee · e<sup>−c·(x−1)<sup>n</sup></sup> &nbsp; [n ≥ 2, c up to 100] &nbsp;|&nbsp;
+  x = H / H_rated
+</h2>
+<canvas id="c" width="740" height="390"></canvas>
+<div class="controls">
+  <div>
+    <div class="section">Knee</div>
+    <div class="control">
+      <label>h_knee — health % at the knee</label>
+      <input type="range" id="slhk" min="70" max="95" step="1" value="85" oninput="redraw()">
+      <span class="val" id="vhk">h_knee = 85%</span>
+    </div>
+  </div>
+  <div>
+    <div class="section">Pre-knee gradient</div>
+    <div class="control">
+      <label>a — pre-knee slope [0.05→1.0: flat to straight line]</label>
+      <input type="range" id="sla" min="0.05" max="1.0" step="0.05" value="0.5" oninput="redraw()">
+      <span class="val" id="va">a = 0.50</span>
+    </div>
+  </div>
+  <div>
+    <div class="section">Post-knee cliff speed</div>
+    <div class="control">
+      <label>c — cliff speed [0.5→100: gradual to near-vertical]</label>
+      <input type="range" id="slc" min="0.5" max="100" step="0.5" value="3.0" oninput="redraw()">
+      <span class="val" id="vc">c = 3.0</span>
+    </div>
+  </div>
+  <div>
+    <div class="section">H_rated unit</div>
+    <div class="control">
+      <label>Unit for x-axis</label>
+      <select id="unit" onchange="redraw()">
+        <option value="km">kilometres (km)</option>
+        <option value="hrs">hours (hrs)</option>
+      </select>
+    </div>
+  </div>
+  <div>
+    <div class="section">Cliff sharpness</div>
+    <div class="control">
+      <label>n — cliff sharpness [min 2: concave-down only]</label>
+      <input type="range" id="sln" min="2.0" max="20.0" step="0.5" value="4.0" oninput="redraw()">
+      <span class="val" id="vn">n = 4.0</span>
+    </div>
+  </div>
+  <div>
+    <div class="section">H_rated value</div>
+    <div class="control">
+      <label>H_rated — rated lifetime (knee x-position)</label>
+      <input type="range" id="slhr" min="1000" max="100000" step="1000" value="50000" oninput="redraw()">
+      <span class="val" id="vhr">H_rated = 50,000 km</span>
+    </div>
+  </div>
+</div>
+<div class="info" id="info"></div>
+
+<script>
+var CV = document.getElementById('c');
+var ctx = CV.getContext('2d');
+var W=740, CH=390, PL=68, PR=25, PT=35, PB=50;
+
+function health(x, hk, a, c, n) {
+  if (x <= 0) return 100;
+  if (x <= 1) return 100 - (100-hk)*Math.pow(x, a);
+  return Math.max(0, hk * Math.exp(-c * Math.pow(x-1, n)));
+}
+
+function zy(p, ph) { return PT + ph*(1-p/100); }
+
+function fmtH(v, unit) {
+  if (v >= 1000) return (v/1000).toFixed(0)+'k '+unit;
+  return Math.round(v)+' '+unit;
+}
+
+function redraw() {
+  var hk   = parseFloat(document.getElementById('slhk').value);
+  var a    = parseFloat(document.getElementById('sla').value);
+  var c    = parseFloat(document.getElementById('slc').value);
+  var n    = parseFloat(document.getElementById('sln').value);
+  var hr   = parseFloat(document.getElementById('slhr').value);
+  var unit = document.getElementById('unit').value;
+
+  document.getElementById('vhk').textContent = 'h_knee = '+hk+'%';
+  document.getElementById('va').textContent  = 'a = '+a.toFixed(2)+(a>=1.0?' (straight line — max)':'');
+  document.getElementById('vc').textContent  = 'c = '+c.toFixed(1)+(c>=100?' (near-vertical)':'');
+  document.getElementById('vn').textContent  = 'n = '+n.toFixed(1)+(n<=2.0?' (min — gentlest cliff)':'');
+  document.getElementById('vhr').textContent = 'H_rated = '+hr.toLocaleString()+' '+unit;
+
+  var pw = W-PL-PR, ph = CH-PT-PB;
+  var xmax = 2.2;
+
+  ctx.clearRect(0, 0, W, CH);
+
+  function z(p) { return zy(p,ph); }
+  function xpx(x) { return PL+(x/xmax)*pw; }
+
+  // Zone backgrounds
+  ctx.fillStyle='rgba(76,175,80,0.12)';  ctx.fillRect(PL,z(100),pw,z(80)-z(100));
+  ctx.fillStyle='rgba(255,152,0,0.12)';  ctx.fillRect(PL,z(80), pw,z(70)-z(80));
+  ctx.fillStyle='rgba(244,67,54,0.12)';  ctx.fillRect(PL,z(70), pw,z(0)-z(70));
+
+  // Grid + Y labels
+  [0,20,40,60,70,80,100].forEach(function(p) {
+    var y=z(p);
+    ctx.strokeStyle='#2a3a5a'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(PL,y); ctx.lineTo(PL+pw,y); ctx.stroke();
+    ctx.fillStyle='#888'; ctx.font='11px Arial'; ctx.textAlign='right';
+    ctx.fillText(p+'%', PL-7, y+4);
+  });
+
+  // Zone labels
+  ctx.textAlign='left'; ctx.font='12px Arial';
+  ctx.fillStyle='#4caf50'; ctx.fillText('GREEN   ≥ 80%',  PL+10, z(93));
+  ctx.fillStyle='#ff9800'; ctx.fillText('ORANGE  70–80%', PL+10, z(75));
+  ctx.fillStyle='#f44336'; ctx.fillText('RED     < 70%',  PL+10, z(33));
+
+  // Curve coloured by zone
+  ctx.lineWidth=3;
+  for (var px=0; px<pw; px++) {
+    var x0=(px/pw)*xmax, x1=((px+1)/pw)*xmax;
+    var v0=health(x0,hk,a,c,n), v1=health(x1,hk,a,c,n);
+    if      (v0>=80) ctx.strokeStyle='#4caf50';
+    else if (v0>=70) ctx.strokeStyle='#ff9800';
+    else             ctx.strokeStyle='#f44336';
+    ctx.beginPath();
+    ctx.moveTo(PL+px,   z(v0));
+    ctx.lineTo(PL+px+1, z(v1));
+    ctx.stroke();
+  }
+
+  // Knee crosshair
+  var kx=xpx(1.0), ky=z(hk);
+
+  // Horizontal line at h_knee (moves on y-axis)
+  ctx.strokeStyle='rgba(255,255,255,0.6)'; ctx.lineWidth=1.2;
+  ctx.setLineDash([6,4]);
+  ctx.beginPath(); ctx.moveTo(PL,ky); ctx.lineTo(PL+pw,ky); ctx.stroke();
+
+  // Vertical line at H_rated (moves on x-axis)
+  ctx.beginPath(); ctx.moveTo(kx,PT); ctx.lineTo(kx,PT+ph); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Dot + label at intersection
+  ctx.fillStyle='#fff';
+  ctx.beginPath(); ctx.arc(kx,ky,6,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font='bold 11px Arial'; ctx.textAlign='left';
+  ctx.fillText('knee: '+fmtH(hr,unit)+' @ '+hk+'%', kx+9, ky-8);
+
+  // h_knee value on Y axis
+  ctx.fillStyle='rgba(255,255,255,0.7)'; ctx.font='bold 10px Arial'; ctx.textAlign='right';
+  ctx.fillText(hk+'%', PL-7, ky+4);
+
+  // 80% and 70% traffic light reference lines
+  [80,70].forEach(function(p){
+    var yp=z(p);
+    var col = p===80 ? 'rgba(76,175,80,0.6)' : 'rgba(244,67,54,0.6)';
+    ctx.strokeStyle=col; ctx.lineWidth=1;
+    ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.moveTo(PL,yp); ctx.lineTo(PL+pw,yp); ctx.stroke();
+    ctx.setLineDash([]);
+  });
+
+  // X axis labels
+  ctx.fillStyle='#888'; ctx.font='11px Arial'; ctx.textAlign='center';
+  for (var i=0; i<=5; i++) {
+    ctx.fillText(fmtH((i/5)*xmax*hr,unit), PL+(i/5)*pw, CH-12);
+  }
+  ctx.fillStyle='#aaa';
+  ctx.fillText('H ('+unit+') →', PL+pw/2, CH-1);
+
+  // Axes
+  ctx.strokeStyle='#555'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(PL,PT); ctx.lineTo(PL,PT+ph); ctx.lineTo(PL+pw,PT+ph); ctx.stroke();
+
+  // Info panel
+  var v20 =health(0.2, hk,a,c,n).toFixed(1);
+  var v50 =health(0.5, hk,a,c,n).toFixed(1);
+  var v12 =health(1.2, hk,a,c,n).toFixed(1);
+  var v15 =health(1.5, hk,a,c,n).toFixed(1);
+  var v20x=health(2.0, hk,a,c,n).toFixed(1);
+
+  var x80=null, x70=null;
+  for(var xi=0; xi<=2200; xi++){
+    var xv=xi/1000;
+    var hv=health(xv,hk,a,c,n);
+    if(x80===null && hv<=80) x80=xv;
+    if(x70===null && hv<=70) x70=xv;
+  }
+  var cross80 = x80!==null ? fmtH(x80*hr,unit) : '>2×Hr';
+  var cross70 = x70!==null ? fmtH(x70*hr,unit) : '>2×Hr';
+
+  document.getElementById('info').innerHTML =
+    'Health at: &nbsp;' +
+    '0.2×Hr <b>('+fmtH(0.2*hr,unit)+')</b> = <b>'+v20+'%</b> &nbsp; ' +
+    '0.5×Hr <b>('+fmtH(0.5*hr,unit)+')</b> = <b>'+v50+'%</b> &nbsp; ' +
+    '<span style="color:#fff">Hr = <b>'+hk+'%</b> (knee)</span> &nbsp; ' +
+    '1.2×Hr = <b>'+v12+'%</b> &nbsp; ' +
+    '1.5×Hr = <b>'+v15+'%</b> &nbsp; ' +
+    '2×Hr = <b>'+v20x+'%</b><br>' +
+    '<span style="color:#4caf50">Enters orange at: '+cross80+'</span> &nbsp;|&nbsp; ' +
+    '<span style="color:#f44336">Enters red at: '+cross70+'</span><br>' +
+    '<span style="color:#aaa">' +
+    'Pre-knee: <b>a</b> max 1.0 (straight line). &nbsp;' +
+    'Post-knee: <b>n</b> min 2.0 (concave-down). &nbsp;' +
+    '<b>c</b> up to 100 — at high c+low n the cliff is nearly vertical.' +
+    '</span>';
+}
+
+redraw();
+</script>
+</body>
+</html>
